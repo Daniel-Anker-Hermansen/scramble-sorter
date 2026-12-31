@@ -20,7 +20,7 @@ export async function run_sorting() {
     const fileInput = document.getElementById('scrambles');
     const compid = document.getElementById('compid').value;
     const passcode = document.getElementById('pwd').value;
-    const filename = `${compid}SortedScrambles.zip`
+    const filename = `${compid}InternalSortedScramblesWithPasscodes.zip`
     console.log(compid)
     const file = fileInput.files[0];
     
@@ -31,11 +31,17 @@ export async function run_sorting() {
         console.log("js read file");
         console.log("ArrayBuffer Length:", arrayBuffer.byteLength);
         // Pass the ArrayBuffer to the Rust Wasm module
-        const result = await wasm.then(()=> run(arrayBuffer,compid, passcode))
-            .catch((e) => (clearlyShowError(e.message)));
-            console.log(result)
-            downloadFile(result,filename);
-            console.log('Done!')
+        let result;
+        try {
+            await wasm;
+            result = await run(arrayBuffer, compid, passcode);
+        } catch (e) {
+            clearlyShowError(e instanceof Error ? e.message : String(e));
+            return;
+        }
+        console.log(result);
+        downloadFile(result,filename);
+        console.log('Done!')
     } else {
         console.error("No file selected");
     }

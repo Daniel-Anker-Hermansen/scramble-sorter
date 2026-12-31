@@ -62,11 +62,12 @@ pub async fn run(buffer: ArrayBuffer, competition_name: &str, password: &str) ->
 
     let mut indices = filenames.into_iter()
         .map(|(e, filename)| {
-            let equiv = equiv_assignment_code(&e);
-            let index = activity_codes.iter().position(|code| code == &equiv).ok_or(JsError::new(&format!("Unable to match '{}' to schduled activity", filename)));
-            index.map(|i| (i, filename))
+            let equiv = equiv_assignment_code(&e)?;
+            let index = activity_codes.iter().position(|code| code == &equiv)
+                .ok_or_else(|| JsError::new(&format!("Unable to match '{}' to scheduled activity", filename)))?;
+            Ok((index, filename))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, JsError>>()?;
 
     indices.sort_by(|(index_0, group_0), (index_1, group_1)|
         index_0.cmp(index_1)
@@ -92,7 +93,10 @@ pub async fn run(buffer: ArrayBuffer, competition_name: &str, password: &str) ->
 
     let mut final_zip_buffer = Cursor::new(Vec::new());
     let mut final_zip = ZipWriter::new(&mut final_zip_buffer);
-    final_zip.start_file("scrambles.zip", FileOptions::default())?;
+    final_zip.start_file(
+        format!("{}SortedScrambles.zip", competition_name),
+        FileOptions::default(),
+    )?;
     final_zip.write_all(&buffer.into_inner().as_slice())?;
     final_zip.start_file("passcodes.txt", FileOptions::default())?;
     final_zip.write_all(&passcodes.as_bytes())?;
@@ -102,7 +106,7 @@ pub async fn run(buffer: ArrayBuffer, competition_name: &str, password: &str) ->
     Ok(js_sys::Uint8Array::from(final_zip_buffer.into_inner().as_slice()))
 }
 
-fn equiv_assignment_code(event: &(String, Option<String>, Option<String>)) -> String {
+fn equiv_assignment_code(event: &(String, Option<String>, Option<String>)) -> Result<String, JsError> {
     let event_str = match event.0.as_str() {
         "3x3x3" => "333",
         "2x2x2" => "222",
@@ -120,7 +124,8 @@ fn equiv_assignment_code(event: &(String, Option<String>, Option<String>)) -> St
         "Square-1" => "sq1",
         "4x4x4 Blindfolded" => "444bf",
         "5x5x5 Blindfolded" => "555bf",
-        _ => unreachable!(),
+        "Face Turning Octahedron" => "fto",
+        _ => return Err(JsError::new(&format!("Unsupported scramble event '{}'", event.0))),
     };
     let round_string = match &event.1 {
         Some(a) => format!("-r{}", a),
@@ -130,7 +135,7 @@ fn equiv_assignment_code(event: &(String, Option<String>, Option<String>)) -> St
         Some(a) => format!("-a{}", a),
         None => "".to_string(),
     };
-    format!("{}{}{}", event_str, round_string, attempt_string)
+    Ok(format!("{}{}{}", event_str, round_string, attempt_string))
 }
 
 fn extract_round_order_from_json(json: serde_json::Value) -> Vec<String> {
@@ -146,13 +151,12 @@ fn extract_round_order_from_json(json: serde_json::Value) -> Vec<String> {
 
 async fn get_wcif(comp_name: &str) -> Result<serde_json::Value,JsError> {
     let wcif_response = reqwest::get(format!("https://api.worldcubeassociation.org/competitions/{}/wcif/public", comp_name)).await?;
-    if wcif_response.status().is_success(){
-            let wcif = wcif_response.text().await.unwrap();
-            Ok(serde_json::from_str(&wcif).unwrap())
-        }
-    else{
-        // Err()
-        Err(JsError::new("The competition ID supplied gives an error. Check that you wrote it correctly and that the WCA site is working.")) 
+    if !wcif_response.status().is_success() {
+        return Err(JsError::new("The competition ID supplied gives an error. Check that you wrote it correctly and that the WCA site is working."));
     }
-    
+
+    let response_body = wcif_response.bytes().await?;
+    let wcif = serde_json::from_slice(&response_body)
+        .map_err(|error| JsError::new(&format!("Unable to parse the WCA schedule response: {}", error)))?;
+    Ok(wcif)
 }
